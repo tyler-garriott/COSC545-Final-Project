@@ -5,27 +5,27 @@
     "dropped_duplicate_or_variant": 8
   },
   "snapshots": {
-    "dropped_duplicate_capture": 384,
+    "dropped_duplicate_capture": 431,
     "dropped_same_month_after_merge": 0,
-    "raw_rows": 49951,
-    "clean_rows": 49567,
+    "raw_rows": 53020,
+    "clean_rows": 52589,
     "flagged_non_html": 226,
-    "flagged_small_payload": 168
+    "flagged_small_payload": 174
   },
   "documents": {
     "canonical_documents": 1416,
-    "enumerated": 1337,
-    "not_yet_enumerated": 79,
+    "enumerated": 1415,
+    "not_yet_enumerated": 1,
     "enumerated_with_zero_captures": 35,
     "shared_by_multiple_domains": 139,
     "merged_url_variants": 4,
     "ambiguous_doc_type": 28
   },
   "versions": {
-    "distinct_versions": 47020,
-    "reverts": 539,
-    "unique_digests_to_fetch": 46290,
-    "captures_saved_by_dedup": 3277
+    "distinct_versions": 49910,
+    "reverts": 565,
+    "unique_digests_to_fetch": 49149,
+    "captures_saved_by_dedup": 3440
   },
   "provider_snapshot_index": {
     "raw_rows": 3628,

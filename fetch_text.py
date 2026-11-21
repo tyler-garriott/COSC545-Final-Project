@@ -16,14 +16,20 @@ Two stages:
   dedup   Offline. Join the fetched texts back onto every capture and collapse
           consecutive captures with identical text into versions. Works on
           partial data, so it can be run while fetching is still going.
+          Three noise filters (constants at the top of the dedup section):
+            - garbled texts (undecoded binary) are treated as gaps;
+            - non-policy documents (homepages, pages with little legal
+              vocabulary) are excluded and listed in excluded_documents.csv;
+            - flip-flops A -> B -> A, with B lasting <= 2 captures, collapse to A.
 
 Fetch outputs (data/pages/, git-ignored, large):
   text/<k[:2]>/<key>.txt.gz        extracted text, one file per unique page
   fetch_log[_<i>of<n>].csv         key, status, http_status, n_words, text_hash, ...
 
 Dedup outputs (data/clean/):
-  text_versions.csv     one row per (document, text version)
-  text_report.json      fetch coverage + digest-vs-text version counts
+  text_versions.csv       one row per (document, text version)
+  excluded_documents.csv  documents dropped as non-policy pages, with the reason
+  text_report.json        fetch coverage + version counts before/after each filter
 
 Usage:
   python fetch_text.py fetch                    # everything, from one machine
@@ -235,6 +241,81 @@ def run_fetch(args):
 
 # --------------------------------------------------------------------------- dedup
 
+# Filter 1: non-policy documents, i.e. URL-discovery mistakes such as a news
+# homepage, whose constantly changing content would otherwise count as versions.
+LEGAL_HOST_RE = re.compile(r"legal|privacy|terms|polic|tos\b", re.I)
+LEGAL_TERMS_RE = re.compile(
+    r"privacy|personal (data|information)|terms|agree|liabilit|warrant|governing law|"
+    r"cookies?|consent|you may not|we (collect|use|share)|arbitration|indemnif", re.I)
+MIN_LEGAL_DENSITY = 3.0  # legal-term matches per 1,000 words across the document's texts
+# LEGAL_TERMS_RE is English-only, so non-English policies (yandex.ru/legal,
+# cookpad.com/terms, ...) score ~0. The density check is therefore applied only
+# to documents whose URL path does not itself look like a policy page.
+POLICY_PATH_RE = re.compile(
+    r"terms|tos\b|tos[_.-]|privacy|privac|privat|datenschutz|legal|polic|agreement|"
+    r"conditions|condiciones|condizioni|nutzungsbedingungen|cgu|cgv|rules|eula", re.I)
+
+# Filter 2: flip-flops. A version lasting at most this many captures that is
+# followed by a return to the version before it (A -> B -> A) is noise, e.g. a
+# banner that differs by the crawler's location.
+FLICKER_MAX_CAPTURES = 2
+
+# Filter 3: garbled text, e.g. compressed bytes that were never decoded.
+GARBLED_MAX_RATIO = 0.01  # share of replacement/control characters
+
+
+def read_text(pages_dir, key):
+    path = text_path(pages_dir, key)
+    if not path.exists():
+        return None
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def is_garbled(text):
+    bad = sum(1 for c in text if c == "�" or (ord(c) < 32 and c not in "\n\t\r"))
+    return bad > GARBLED_MAX_RATIO * max(len(text), 1)
+
+
+def nonpolicy_reason(doc_id, texts):
+    """Why a Tranco document is not a policy page, or None if it looks like one.
+
+    `texts` are the document's distinct extracted texts that exist locally. With
+    none (e.g. a shard's texts not downloaded yet) only the URL rule applies.
+    """
+    host, _, path = doc_id.partition("/")
+    if path.strip("/") == "" and not LEGAL_HOST_RE.search(host):
+        return "homepage"
+    if texts and not POLICY_PATH_RE.search(path):
+        words = sum(len(t.split()) for t in texts)
+        hits = sum(len(LEGAL_TERMS_RE.findall(t)) for t in texts)
+        density = 1000 * hits / max(words, 1)
+        if density < MIN_LEGAL_DENSITY:
+            return f"low_legal_density:{density:.1f}"
+    return None
+
+
+def collapse_flicker(versions):
+    """Merge A -> B -> A, where B is short-lived, into one A version.
+
+    Repeats, so A B A B A collapses to A. The merged version keeps A's
+    first_seen and text, extends to the last A, and counts the blips removed in
+    n_flicker. A quickly reverted *real* edit is also merged; n_flicker keeps
+    that visible.
+    """
+    out = []
+    for v in versions:
+        out.append(dict(v))
+        while (len(out) >= 3 and out[-1]["text_hash"] == out[-3]["text_hash"]
+               and out[-2]["n_captures"] <= FLICKER_MAX_CAPTURES):
+            back, blip = out.pop(), out.pop()
+            a = out[-1]
+            a["last_seen"] = back["last_seen"]
+            a["n_captures"] += blip["n_captures"] + back["n_captures"]
+            a["n_flicker"] += 1 + blip["n_flicker"] + back["n_flicker"]
+    return out
+
+
 def run_dedup(args):
     logs = read_logs(args.pages_dir)
     clean = args.clean_dir
@@ -251,18 +332,17 @@ def run_dedup(args):
                 captures[r["canonical_url"]].append(
                     (r["timestamp"], provider_key(r), "provider", r["provider"]))
 
-    versions, stats = [], Counter()
-    digest_versions = Counter()  # per layer, for comparison with the text versions
-    for doc_id, caps in captures.items():
+    versions, excluded, stats = [], [], Counter()
+    garbled = {}  # key -> bool, so each page's text is read once
+    for doc_id, caps in sorted(captures.items()):
         caps.sort()
-        prev_digest = None
-        current = None
-        seen_hashes = set()
-        n = 0
-        for ts, key, layer, label in caps:
+        layer = caps[0][2]
+        raw, texts = [], []
+        prev_digest = prev_hash_unfiltered = None
+        for ts, key, _, label in caps:
             stats[f"{layer}_captures"] += 1
             if key != prev_digest:
-                digest_versions[layer] += 1
+                stats[f"{layer}_digest_versions"] += 1
                 prev_digest = key
             log = logs.get(key)
             if log is None:
@@ -273,37 +353,88 @@ def run_dedup(args):
                 # A -> error -> A sequence from counting as two policy changes.
                 stats[f"{layer}_unusable_{log['status']}"] += 1
                 continue
-            stats[f"{layer}_usable"] += 1
             h = log["text_hash"]
-            if current and current["text_hash"] == h:
-                current["last_seen"] = ts
-                current["n_captures"] += 1
-                continue
-            n += 1
-            current = {"doc_id": doc_id, "layer": layer, "label": label, "version": n,
-                       "text_hash": h, "first_seen": ts, "last_seen": ts, "n_captures": 1,
-                       "text_key": key, "n_words": log["n_words"],
-                       "is_revert": int(h in seen_hashes)}
-            seen_hashes.add(h)
-            versions.append(current)
+            if h != prev_hash_unfiltered:  # what the unfiltered dedup would count
+                stats[f"{layer}_unfiltered_versions"] += 1
+                prev_hash_unfiltered = h
 
-    report = {"fetch_status": dict(Counter(r["status"] for r in logs.values())),
-              "captures": {k: v for k, v in sorted(stats.items())}}
+            text = None
+            if key not in garbled:
+                text = read_text(args.pages_dir, key)
+                garbled[key] = text is not None and is_garbled(text)
+                if text is None:
+                    stats[f"{layer}_captures_without_local_text"] += 1
+            if garbled[key]:
+                stats[f"{layer}_unusable_garbled"] += 1
+                continue
+            stats[f"{layer}_usable"] += 1
+
+            if raw and raw[-1]["text_hash"] == h:
+                raw[-1]["last_seen"] = ts
+                raw[-1]["n_captures"] += 1
+                continue
+            if text is None:
+                text = read_text(args.pages_dir, key)
+            if text is not None:
+                texts.append(text)
+            raw.append({"doc_id": doc_id, "layer": layer, "label": label,
+                        "text_hash": h, "first_seen": ts, "last_seen": ts, "n_captures": 1,
+                        "text_key": key, "n_words": log["n_words"], "n_flicker": 0,
+                        "has_local_text": int(text is not None)})
+        if not raw:
+            continue
+
+        if layer == "tranco":
+            reason = nonpolicy_reason(doc_id, texts)
+            if reason:
+                excluded.append({"doc_id": doc_id, "reason": reason, "n_versions": len(raw),
+                                 "texts_checked": len(texts), "example_key": raw[0]["text_key"]})
+                stats[f"{layer}_nonpolicy_docs"] += 1
+                stats[f"{layer}_nonpolicy_versions"] += len(raw)
+                continue
+            if not texts:
+                stats[f"{layer}_docs_policy_check_url_only"] += 1
+
+        kept = collapse_flicker(raw)
+        stats[f"{layer}_flicker_versions_removed"] += len(raw) - len(kept)
+        seen = set()
+        for n, v in enumerate(kept, 1):
+            v["version"] = n
+            v["is_revert"] = int(v["text_hash"] in seen)
+            seen.add(v["text_hash"])
+        versions.extend(kept)
+
+    report = {"fetch_status": dict(Counter(r["status"] for r in logs.values()))}
     for layer in ("tranco", "provider"):
         lv = [v for v in versions if v["layer"] == layer]
+        docs = {v["doc_id"] for v in lv}
+        s = {k[len(layer) + 1:]: v for k, v in stats.items() if k.startswith(layer + "_")}
+        report[f"{layer}_captures"] = {k: s.get(k, 0) for k in sorted(s)
+                                       if not k.endswith("versions") and "versions_" not in k}
         report[f"{layer}_versions"] = {
-            "documents_with_text": len({v["doc_id"] for v in lv}),
-            "digest_versions_all_captures": digest_versions[layer],
+            "digest_versions": s.get("digest_versions", 0),
+            "text_versions_unfiltered": s.get("unfiltered_versions", 0),
+            "removed_garbled_captures": s.get("unusable_garbled", 0),
+            "removed_nonpolicy_docs": s.get("nonpolicy_docs", 0),
+            "removed_nonpolicy_versions": s.get("nonpolicy_versions", 0),
+            "removed_flicker_versions": s.get("flicker_versions_removed", 0),
             "text_versions": len(lv),
-            "text_changes": len(lv) - len({v["doc_id"] for v in lv}),
+            "documents": len(docs),
+            "text_changes": len(lv) - len(docs),
             "reverts": sum(v["is_revert"] for v in lv),
+            "versions_without_local_text": sum(1 for v in lv if not v["has_local_text"]),
         }
     fields = ["doc_id", "layer", "label", "version", "text_hash", "first_seen", "last_seen",
-              "n_captures", "text_key", "n_words", "is_revert"]
+              "n_captures", "n_flicker", "text_key", "n_words", "is_revert", "has_local_text"]
     with open(clean / "text_versions.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(versions)
+    with open(clean / "excluded_documents.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["doc_id", "reason", "n_versions", "texts_checked",
+                                          "example_key"])
+        w.writeheader()
+        w.writerows(excluded)
     (clean / "text_report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 

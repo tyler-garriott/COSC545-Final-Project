@@ -1,0 +1,61 @@
+{
+  "fetch_status": {
+    "ok": 46291,
+    "too_short": 3561,
+    "empty": 2742,
+    "non_html": 35,
+    "suspect": 94,
+    "failed": 39,
+    "http_error": 13
+  },
+  "tranco_captures": {
+    "captures": 52589,
+    "captures_without_local_text": 10166,
+    "docs_policy_check_url_only": 41,
+    "nonpolicy_docs": 24,
+    "unusable_empty": 3111,
+    "unusable_failed": 19,
+    "unusable_garbled": 84,
+    "unusable_http_error": 11,
+    "unusable_non_html": 165,
+    "unusable_suspect": 116,
+    "unusable_too_short": 3866,
+    "usable": 45217
+  },
+  "tranco_versions": {
+    "digest_versions": 49910,
+    "text_versions_unfiltered": 14772,
+    "removed_garbled_captures": 84,
+    "removed_nonpolicy_docs": 24,
+    "removed_nonpolicy_versions": 617,
+    "removed_flicker_versions": 590,
+    "text_versions": 13470,
+    "documents": 1167,
+    "text_changes": 12303,
+    "reverts": 78,
+    "versions_without_local_text": 3310
+  },
+  "provider_captures": {
+    "captures": 3626,
+    "captures_without_local_text": 855,
+    "unusable_empty": 167,
+    "unusable_failed": 20,
+    "unusable_garbled": 11,
+    "unusable_http_error": 2,
+    "unusable_too_short": 22,
+    "usable": 3404
+  },
+  "provider_versions": {
+    "digest_versions": 3626,
+    "text_versions_unfiltered": 201,
+    "removed_garbled_captures": 11,
+    "removed_nonpolicy_docs": 0,
+    "removed_nonpolicy_versions": 0,
+    "removed_flicker_versions": 88,
+    "text_versions": 94,
+    "documents": 6,
+    "text_changes": 88,
+    "reverts": 2,
+    "versions_without_local_text": 24
+  }
+}
