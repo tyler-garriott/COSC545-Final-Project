@@ -1,4 +1,8 @@
 # Fetched page texts from fetch_text.py (~50K files, hundreds of MB).
 # Share via a zip/drive instead of git; text_versions.csv is the committed output.
-data/pages/
+# The fetch logs ARE tracked: they hold each page's status and text hash, which
+# `fetch_text.py dedup` needs to reproduce text_versions.csv exactly.
+data/pages/*
+!data/pages/fetch_log*.csv
 __pycache__/
+.DS_Store

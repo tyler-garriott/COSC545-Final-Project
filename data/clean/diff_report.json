@@ -1,0 +1,42 @@
+{
+  "tranco": {
+    "version_pairs": 12270,
+    "pair_status": {
+      "ok": 11725,
+      "rewrite": 478,
+      "no_clause_change": 67
+    },
+    "clause_changes": 525266,
+    "added": 244752,
+    "removed": 185196,
+    "modified": 95318,
+    "moved_not_counted": 24677,
+    "in_rewrite_pairs": 184643,
+    "outside_rewrite_pairs": 340623,
+    "volatile": 13448,
+    "ai_relevant": 5483,
+    "ai_relevant_outside_rewrites": 4205,
+    "ai_weak_only": 1735,
+    "documents_with_ai_change": 447
+  },
+  "provider": {
+    "version_pairs": 87,
+    "pair_status": {
+      "ok": 77,
+      "rewrite": 5,
+      "no_clause_change": 5
+    },
+    "clause_changes": 1618,
+    "added": 681,
+    "removed": 705,
+    "modified": 232,
+    "moved_not_counted": 192,
+    "in_rewrite_pairs": 324,
+    "outside_rewrite_pairs": 1294,
+    "volatile": 45,
+    "ai_relevant": 215,
+    "ai_relevant_outside_rewrites": 161,
+    "ai_weak_only": 12,
+    "documents_with_ai_change": 6
+  }
+}
