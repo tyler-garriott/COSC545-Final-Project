@@ -5,6 +5,8 @@
 1. ai_changes_by_year.png  - AI-related clause changes per year, split into new
    restrictions, loosened rules, and changes that alter no rule.
 2. who_benefits.png        - for rule changes, how many favor the company vs users.
+3. ai_topics_by_year.png   - AI-related changes per year for each AI topic, as small
+   multiples on one shared axis (seven topics are too many hues for one chart).
 
 Colors come from the dataviz reference palette and were validated for CVD
 separation (blue/orange, aqua/violet; each pair is used in one chart only).
@@ -29,6 +31,7 @@ OUT = HERE / "figures"
 # Palette (light surface) and chart chrome.
 BLUE, ORANGE = "#257de0", "#f47230"      # categorical slots 1-2
 AQUA, VIOLET = "#00b894", "#6a4ce2"      # categorical slots 3, 7
+GREEN = "#008a17"                        # slot 6: single-hue topic panels (4.5:1 on white)
 DEEMPH = "#d4d4d4"                       # context: changes that alter no rule
 INK, INK2 = "#191919", "#666666"
 GRID, AXIS, SURFACE = "#e7e7e7", "#c2c2c2", "#ffffff"
@@ -164,10 +167,69 @@ def chart_who_benefits(labels):
     return path
 
 
+TOPIC_NAMES = {
+    "ai_features_and_disclosure": "AI features &\ndisclosure",
+    "training_on_user_data": "Training on\nuser data",
+    "ai_generated_content": "AI-generated\ncontent",
+    "scraping_and_crawling": "Scraping &\ncrawling",
+    "prohibited_ai_uses": "Prohibited\nAI uses",
+    "automated_decisions": "Automated\ndecisions",
+    "other_ai": "Other AI\ntopics",
+}
+
+
+def chart_topics(items, labels):
+    years = sorted({items[r["change_id"]]["observed_by"][:4] for r in labels})
+    counts = Counter((items[r["change_id"]]["observed_by"][:4], r["ai_topic"]) for r in labels)
+    totals = Counter(r["ai_topic"] for r in labels)
+    # Largest topic first; "other" always last.
+    topics = sorted((t for t in TOPIC_NAMES if t != "other_ai"), key=lambda t: -totals[t]) + ["other_ai"]
+    ymax = max(counts.values())
+
+    fig, axes = plt.subplots(1, len(topics), figsize=(13.33, 7.5), dpi=150, sharey=True)
+    fig.patch.set_facecolor(SURFACE)
+    for ax, t in zip(axes, topics):
+        vals = [counts[(y, t)] for y in years]
+        ax.bar(range(len(years)), vals, 0.62, color=GREEN, zorder=3)
+        # Label selectively: the latest year and, if different, the peak.
+        peak = max(range(len(vals)), key=lambda i: vals[i])
+        for i in {len(vals) - 1, peak}:
+            ax.text(i, vals[i] + ymax * 0.015, f"{vals[i]:,}", ha="center", va="bottom",
+                    fontsize=11.5, fontweight="bold" if i == len(vals) - 1 else "normal", color=INK)
+        ax.set_title(TOPIC_NAMES[t], fontsize=13.5, color=INK, loc="left", pad=10)
+        ax.set_xticks(range(len(years)))
+        ax.set_xticklabels([f"'{y[2:]}" for y in years], fontsize=11)
+        ax.yaxis.grid(True, color=GRID, linewidth=1, zorder=0)
+        ax.set_axisbelow(True)
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(length=0)
+    axes[0].set_ylim(0, ymax * 1.12)
+    axes[0].set_ylabel("AI-related clause changes first observed", fontsize=12)
+    axes[0].set_yticks(range(0, int(ymax * 1.12) + 1, 100))
+    axes[0].set_yticklabels([f"{v:,}" for v in axes[0].get_yticks()])
+
+    first = lambda t: counts[(years[0], t)]  # noqa: E731
+    last = lambda t: counts[(years[-1], t)]  # noqa: E731
+    fig.text(0.06, 0.95, "Disclosures of AI use drove the growth; scraping clauses held steady",
+             fontsize=21, fontweight="bold", color=INK, ha="left")
+    fig.text(0.06, 0.905,
+             f"AI features & disclosure rose from {first('ai_features_and_disclosure')} changes in 2022 to "
+             f"{last('ai_features_and_disclosure')} in 2026; AI-generated content from "
+             f"{first('ai_generated_content')} to {last('ai_generated_content')}. '26 = Jan-Nov.",
+             fontsize=14, color=INK2, ha="left")
+    fig.text(0.06, 0.025, SOURCE, fontsize=9.5, color=INK2, ha="left")
+    fig.subplots_adjust(left=0.08, right=0.98, top=0.78, bottom=0.11, wspace=0.18)
+    path = OUT / "ai_topics_by_year.png"
+    fig.savefig(path, facecolor=SURFACE)
+    plt.close(fig)
+    return path
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     items, labels = load()
-    for p in (chart_by_year(items, labels), chart_who_benefits(labels)):
+    for p in (chart_by_year(items, labels), chart_who_benefits(labels), chart_topics(items, labels)):
         print(f"wrote {p}")
 
 
