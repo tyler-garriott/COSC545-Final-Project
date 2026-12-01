@@ -392,7 +392,9 @@ def cmd_retry(args):
 
 # --------------------------------------------------------------------------- hand labels
 
-HAND_FIELDS = ["id", "coder", "doc_id", "observed_by", "change_type", "removed_text",
+# `diff_type` (added/removed/modified, from the diff) is context; the label
+# columns after the texts start blank for the coder to fill in.
+HAND_FIELDS = ["id", "coder", "doc_id", "observed_by", "diff_type", "removed_text",
                "added_text", "old_clause", "new_clause"] + LABEL_FIELDS[:-2] + ["notes"]
 
 
@@ -423,7 +425,10 @@ def cmd_sample(args):
         out = d / f"hand_labels_{coder}.csv"
         if out.exists() and not args.force:
             sys.exit(f"{out} exists; pass --force to overwrite (it may hold finished labels)")
-        write_csv(out, HAND_FIELDS, [{**it, "coder": coder} for it in rows])
+        context = ("id", "doc_id", "observed_by", "removed_text", "added_text",
+                   "old_clause", "new_clause")
+        write_csv(out, HAND_FIELDS, [{**{k: it[k] for k in context}, "coder": coder,
+                                      "diff_type": it["change_type"]} for it in rows])
         print(f"{out}: {len(rows)} items")
     print(f"{len(sample)} sampled items, {min(args.overlap, len(sample))} labeled by two coders.\n"
           "Fill in: ai_related/mentions_ai as 1 or 0; change_type, favors, ai_topic with the "
@@ -479,7 +484,8 @@ def cmd_evaluate(args):
         if path.stem == "hand_labels_adjudicated":
             continue
         for r in read_csv(path):
-            if r.get("change_type", "").strip():
+            # A row counts as labeled only when its label columns hold valid values.
+            if norm(r.get("ai_related", "")) in ("0", "1") and norm(r.get("change_type", "")) in CHANGE_TYPES:
                 by_item[r["id"]][r["coder"]] = r
     adjudicated = {r["id"]: r for r in read_csv(d / "hand_labels_adjudicated.csv")}
     if not by_item:
